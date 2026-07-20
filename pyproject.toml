@@ -1,0 +1,52 @@
+[project]
+name = "vwhois"
+version = "0.1.0"
+description = "WHOIS lookup and parsing library and CLI for Python"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.12"
+authors = [{name = "Hiroki Hada"}]
+keywords = ["whois", "domain", "tld", "lookup", "parser", "registry"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Internet",
+    "Topic :: Internet :: Name Service (DNS)",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = [
+    "rich>=14.3.2",
+]
+
+[project.scripts]
+vwhois = "vwhois.vwhois_cli:main"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.package-data]
+vwhois = ["data/*.json"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["vwhois*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["src/vwhois/_core/tld_modules"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.uv]
+# Requires uv 0.9.17+
+exclude-newer = "1 week"

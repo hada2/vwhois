@@ -1,0 +1,81 @@
+import re
+from typing import Dict, List
+
+from vwhois._core.tld_modules._shared.procedural import add_field, dedupe_inplace, first, normalize
+from vwhois._core.whois_data import WhoisDataExt
+
+
+def parse(whois_result: str) -> WhoisDataExt:
+    text = normalize(whois_result)
+    info = WhoisDataExt()
+
+    def parse_kv_block(source: str) -> Dict[str, List[str]]:
+        kv: Dict[str, List[str]] = {}
+        for line in source.splitlines():
+            if ":" not in line:
+                continue
+            key, value = line.split(":", 1)
+            key = key.strip().lower()
+            value = value.strip()
+            kv.setdefault(key, [])
+            if value:
+                kv[key].append(value)
+        return kv
+
+    domain_match = re.search(r"(?ms)^domain:\s*.+?(?=^\[[a-z_]+\]\s*$|\Z)", text)
+    domain_section = domain_match.group(0).strip() if domain_match else text
+    domain_kv = parse_kv_block(domain_section)
+
+    add_field(info, "domain_name", first(r"^domain:\s*([^\s]+)$", domain_section))
+    if "NO OBJECT FOUND!" in text:
+        add_field(info, "domain_name", first(r"^object:\s*([^\s]+)$", text))
+        add_field(info, "domain_status", "NO OBJECT FOUND!")
+    add_field(info, "domain_updated_date", first(r"^changed:\s*(.+)$", domain_section))
+    for mntnr in domain_kv.get("mntnr", []):
+        add_field(info, "extra_maintainer", mntnr)
+
+    for host in domain_kv.get("nameserver", []):
+        add_field(info, "name_server", host.lower())
+
+    section_to_prefix = {
+        "holder": "registrant",
+        "admin_c": "admin",
+        "tech_c": "tech",
+        "zone_c": "zone",
+    }
+
+    for match in re.finditer(r"(?ms)^\[([a-z_]+)\]\s*\n(?P<body>.*?)(?=^\[[a-z_]+\]\s*$|\Z)", text):
+        section_name = match.group(1).strip().lower()
+        prefix = section_to_prefix.get(section_name)
+        if not prefix:
+            continue
+
+        kv = parse_kv_block(match.group("body"))
+        mntnr = (kv.get("mntnr") or [None])[0]
+        contact_type = ((kv.get("type") or [None])[0] or "").upper()
+        name = (kv.get("name") or [None])[0]
+        address = (kv.get("address") or [None])[0]
+        postal_code = (kv.get("pcode") or [None])[0]
+        country = (kv.get("country") or [None])[0]
+        phone = (kv.get("phone") or [None])[0]
+        fax = (kv.get("fax") or [None])[0]
+        email = (kv.get("email") or [None])[0]
+        changed = (kv.get("changed") or [None])[0]
+
+        add_field(info, f"{prefix}_id", mntnr)
+
+        if name:
+            add_field(info, f"{prefix}_name", name)
+            if contact_type == "ORGANISATION":
+                add_field(info, f"{prefix}_organization", name)
+
+        add_field(info, f"{prefix}_street_address", address)
+        add_field(info, f"{prefix}_postal_code", postal_code)
+        add_field(info, f"{prefix}_country", country)
+        add_field(info, f"{prefix}_phone", phone)
+        add_field(info, f"{prefix}_fax", fax)
+        add_field(info, f"{prefix}_email", email)
+        add_field(info, f"{prefix}_changed_date", changed)
+
+    dedupe_inplace(info)
+    return info

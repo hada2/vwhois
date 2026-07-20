@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Packaging / build
+build/
+dist/
+*.egg-info/
+
+# Virtual environment
+.venv/
+
+# Tooling caches
+.ruff_cache/
