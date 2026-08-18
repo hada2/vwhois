@@ -6,6 +6,15 @@ through TLD-specific modules into a normalized result. For TLDs that have no
 WHOIS server, it falls back to RDAP and normalizes the response into the same
 result shape.
 
+## Evaluation
+
+[**How it reads the root zone**](https://hada2.github.io/vwhois/) — what
+`vwhois` gets out of each registry's format, per TLD and key by key, measured
+over a corpus of captured WHOIS responses and scored beside other open-source
+WHOIS parsers. Every value on those pages is masked, so what they publish is a
+description of the formats rather than anybody's registration. The site carries
+the corpus it was measured over, and when it was collected.
+
 ## Status
 
 The project is in early development (`0.x`). The public API surface

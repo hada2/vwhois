@@ -8,7 +8,25 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from vwhois import VWhois
+from vwhois._core.normalize import KINDS
 from vwhois._core.reporter import Reporter
+
+
+def _normalize_option(all_kinds, named_kinds):
+    """Turn the two normalize flags into the library's ``normalize`` value.
+
+    They are two rather than one optional-argument flag because ``domain`` is
+    positional: an ``--normalize`` that may or may not take a value swallows
+    the domain in ``vwhois --normalize example.com``, which is the form most
+    callers will reach for first.
+
+    Unknown kind names are not rejected here. The library raises for them, and
+    leaving that in one place keeps the CLI from drifting from the API it
+    wraps.
+    """
+    if named_kinds is not None:
+        return {kind.strip() for kind in named_kinds.split(",") if kind.strip()}
+    return bool(all_kinds)
 
 
 def _render(reporter, domain, result):
@@ -61,6 +79,27 @@ def main(argv=None):
     parser.add_argument("-v", "--verbose", action="store_true", help="show raw response")
     parser.add_argument("-q", "--quiet", action="store_true", help="suppress informational output")
     parser.add_argument("--json", action="store_true", help="emit the result as JSON on stdout (pipe to jq to format)")
+    parser.add_argument(
+        "--exclude-placeholders",
+        action="store_true",
+        help="drop fields whose value only says withheld (REDACTED FOR PRIVACY, Data Protected, ...)",
+    )
+    normalize_group = parser.add_mutually_exclusive_group()
+    normalize_group.add_argument(
+        "--normalize",
+        action="store_true",
+        help=(
+            "rewrite values into one spelling per concept: dates as ISO 8601, countries as "
+            "ISO 3166-1 alpha-2, host names lower-cased, EPP status without its ICANN URL, "
+            "DNSSEC as signed/unsigned. A value that cannot be read for certain is left as "
+            "the registry wrote it"
+        ),
+    )
+    normalize_group.add_argument(
+        "--normalize-kinds",
+        metavar="KINDS",
+        help=f"as --normalize, but only the named kinds (comma-separated, from: {', '.join(sorted(KINDS))})",
+    )
     parser.add_argument("domain", help="Domain name to query (e.g., example.com)")
 
     args = parser.parse_args(argv)
@@ -69,7 +108,11 @@ def main(argv=None):
     _configure_logging(args.verbose, args.quiet)
 
     try:
-        result = VWhois().whois(args.domain)
+        result = VWhois().whois(
+            args.domain,
+            exclude_placeholders=args.exclude_placeholders,
+            normalize=_normalize_option(args.normalize, args.normalize_kinds),
+        )
     except (TypeError, ValueError) as exc:
         reporter.error(str(exc))
         return 2

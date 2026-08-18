@@ -26,19 +26,28 @@ def parse(whois_result: str) -> WhoisDataExt:
     def allfind(pattern: str, source: str) -> List[str]:
         return [match.strip() for match in re.findall(pattern, source, re.M)]
 
-    def assign_address_with_name(prefix: str, addrs: List[str], country: Optional[str], name_hint: Optional[str]) -> None:
-        norm = lambda s: re.sub(r"\s+", " ", (s or "")).strip().lower().strip(",")
-        name_norm = norm(name_hint)
-        doubled_name_norm = f"{name_norm} {name_norm}".strip()
-
+    def assign_address(prefix: str, addrs: List[str], country: Optional[str]) -> None:
+        # Every address line, including the one that repeats the contact's own
+        # name. AFNIC writes the name at the top of the postal address the way
+        # an envelope does, and dropping that line as a duplicate held only
+        # while it was one: 337 of the 352 blocks that have it print the name
+        # exactly as "contact:" does, but 15 differ in case or spacing, and
+        # there the string the registry printed was left nowhere in the result.
+        # No block in the corpus is addressed by its name alone, so keeping the
+        # line costs a repetition rather than standing in for a street.
         cleaned: List[str] = []
         for addr in addrs:
-            token = re.sub(r"\s+", " ", addr or "").strip()
-            if not token or token.lower() == "array":
+            # Stored as printed. ".fr" writes "15  rue de Vaugirard" with the
+            # columns it aligned by and ".tf" writes "Asker,", and collapsing
+            # the run or trimming the comma filed a value the response does not
+            # contain. "Array" is the exception: that one is not text AFNIC
+            # meant to send, and the module declines it by name.
+            token = (addr or "").strip()
+            if not token or re.sub(r"\s+", " ", token).lower() == "array":
                 continue
-            cleaned.append(token.rstrip(","))
+            cleaned.append(token)
 
-        addr_candidates = [addr for addr in cleaned if norm(addr) not in {name_norm, doubled_name_norm}]
+        addr_candidates = cleaned
         if not addr_candidates:
             if country:
                 add(f"{prefix}_country", country)
@@ -95,24 +104,34 @@ def parse(whois_result: str) -> WhoisDataExt:
         add("domain_status", eppstatus)
     for hold in allfind(r"^hold:\s*(.+)$", domain_section):
         add("domain_hold_status", hold)
+    # What the registry has queued against the name. A domain in redemption
+    # prints "pending: DELETE" under its own heading, next to a status of
+    # REDEMPTION and an eppstatus list that also holds pendingDelete; AFNIC
+    # gives each of those its own line and this module gives each its own field.
+    for pending in allfind(r"^pending:\s*(.+)$", domain_section):
+        add("extra_domain_pending_status", pending)
 
     add("domain_creation_date", first(r"^created:\s*([0-9T:\.\-Z]+)$", domain_section))
     add("domain_updated_date", first(r"^last-update:\s*([0-9T:\.\-Z]+)$", domain_section))
     add("registry_expiry_date", first(r"^Expiry Date:\s*([0-9T:\.\-Z]+)$", domain_section))
 
-    holder_handle = first(r"^holder-c:\s*([A-Z0-9\-]+)$", domain_section)
-    admin_handle = first(r"^admin-c:\s*([A-Z0-9\-]+)$", domain_section)
-    tech_handle = first(r"^tech-c:\s*([A-Z0-9\-]+)$", domain_section)
+    # Every handle a role names. A domain answerable to two technical contacts
+    # prints "tech-c:" twice, and reading one of them left the second contact's
+    # whole block below -- its address, its phone, its reachability -- printed
+    # and read by nothing.
+    holder_handles = allfind(r"^holder-c:\s*([A-Z0-9\-]+)$", domain_section)
+    admin_handles = allfind(r"^admin-c:\s*([A-Z0-9\-]+)$", domain_section)
+    tech_handles = allfind(r"^tech-c:\s*([A-Z0-9\-]+)$", domain_section)
 
     registrar_name = first(r"^registrar:\s*(.+)$", domain_section)
     if registrar_name:
         add("registrar_name", registrar_name)
-    if holder_handle:
-        add("registrant_id", holder_handle)
-    if admin_handle:
-        add("admin_id", admin_handle)
-    if tech_handle:
-        add("tech_id", tech_handle)
+    for handle in holder_handles:
+        add("registrant_id", handle)
+    for handle in admin_handles:
+        add("admin_id", handle)
+    for handle in tech_handles:
+        add("tech_id", handle)
 
     for ns in allfind(r"^nserver:\s*([^\s]+)", text):
         add("name_server", ns)
@@ -160,11 +179,10 @@ def parse(whois_result: str) -> WhoisDataExt:
         reg_site = first(r"^\s*website:\s*(.+)$", reg_body)
         reg_fax = first(r"^\s*fax-no:\s*(.+)$", reg_body)
         reg_registered = first(r"^\s*registered:\s*(.+)$", reg_body)
-        reg_anonymous = first(r"^\s*anonymous:\s*(.+)$", reg_body)
-        if not any([reg_addrs, reg_country, reg_phone, reg_email, reg_site, reg_fax, reg_registered, reg_anonymous]):
+        if not any([reg_addrs, reg_country, reg_phone, reg_email, reg_site, reg_fax, reg_registered]):
             continue
 
-        assign_address_with_name("registrar", reg_addrs, reg_country, registrar_name)
+        assign_address("registrar", reg_addrs, reg_country)
         if reg_phone:
             add("registrar_phone", reg_phone)
         if reg_email:
@@ -175,8 +193,6 @@ def parse(whois_result: str) -> WhoisDataExt:
             add("registrar_fax", reg_fax)
         if reg_registered:
             add("registrar_created_date", reg_registered)
-        if reg_anonymous:
-            add("registrar_customer_contact", f"anonymous: {reg_anonymous}")
         break
 
     if not info.registrar_url:
@@ -184,7 +200,16 @@ def parse(whois_result: str) -> WhoisDataExt:
         if fallback_site:
             add("registrar_url", fallback_site)
 
-    contact_map: Dict[str, Dict[str, object]] = {}
+    # One entry per block, not per handle. AFNIC prints a contact once for each
+    # role that names it, and the blocks are not copies of each other: a
+    # holder-c and an admin-c that are the same anonymous handle carry
+    # different changed, eligdate and reachdate lines. Keying by handle let the
+    # second block overwrite the first, so both roles reported the older of the
+    # two timestamps and the newer one reached no field -- 66 lines, and where
+    # they disagreed the value stored was the wrong one rather than a missing
+    # one. 67 captures print a handle twice, and every one of them names it
+    # exactly twice, so the blocks are consumed in the order they were printed.
+    contact_map: Dict[str, List[Dict[str, object]]] = {}
     for match in re.finditer(r"(?ms)^nic-hdl:\s*([A-Z0-9\-]+)\s*\n(?P<body>.*?)(?=^\s*(?:nic-hdl:|>>>|\Z))", text):
         handle = match.group(1).strip()
         body = match.group("body")
@@ -209,7 +234,7 @@ def parse(whois_result: str) -> WhoisDataExt:
         obsoleted = first(r"^\s*obsoleted:\s*(.+)$", body)
         remarks = allfind(r"^\s*remarks:\s*(.+)$", body)
 
-        contact_map[handle] = {
+        contact_map.setdefault(handle, []).append({
             "type": ctype.upper(),
             "contact": contact,
             "email": email,
@@ -230,29 +255,34 @@ def parse(whois_result: str) -> WhoisDataExt:
             "anonymous_flag": anonymous,
             "obsoleted_flag": obsoleted,
             "remarks": remarks,
-        }
+        })
+
+    taken: Dict[str, int] = {}
 
     def fill_contact(prefix: str, handle: Optional[str]) -> None:
         if not handle:
             return
-        contact = contact_map.get(handle)
-        if not contact:
+        blocks = contact_map.get(handle)
+        if not blocks:
             return
+        # The block this reference was printed for. A handle named more often
+        # than it is printed falls back to the last one, which is what every
+        # role shared before.
+        index = min(taken.get(handle, 0), len(blocks) - 1)
+        taken[handle] = index + 1
+        contact = blocks[index]
 
         ctype = (contact.get("type") or "").upper()
         cname = contact.get("contact")
         addrs = contact.get("addresses") or []
         country = contact.get("country")
 
-        name_hint = None
         if ctype == "ORGANIZATION":
             if cname:
                 add(f"{prefix}_organization", cname)
                 add(f"{prefix}_name", cname)
-                name_hint = cname
         elif cname:
             add(f"{prefix}_name", cname)
-            name_hint = cname
 
         if contact.get("email"):
             add(f"{prefix}_email", contact["email"])
@@ -268,32 +298,35 @@ def parse(whois_result: str) -> WhoisDataExt:
         for epp in contact.get("epp_list", []) or []:
             add(f"{prefix}_contact_status", epp)
         for status in contact.get("elig_status", []) or []:
-            add(f"{prefix}_ext", f"eligstatus={status}")
+            add(f"{prefix}_eligibility_status", status)
         for src in contact.get("elig_source", []) or []:
-            add(f"{prefix}_ext", f"eligsource={src}")
+            add(f"{prefix}_eligibility_source", src)
         if contact.get("elig_date"):
-            add(f"{prefix}_ext", f"eligdate={contact['elig_date']}")
+            add(f"{prefix}_eligibility_date", contact["elig_date"])
         for status in contact.get("reach_status", []) or []:
-            add(f"{prefix}_ext", f"reachstatus={status}")
+            add(f"{prefix}_reachability_status", status)
         for media in contact.get("reach_media", []) or []:
-            add(f"{prefix}_ext", f"reachmedia={media}")
+            add(f"{prefix}_reachability_media", media)
         for src in contact.get("reach_source", []) or []:
-            add(f"{prefix}_ext", f"reachsource={src}")
+            add(f"{prefix}_reachability_source", src)
         if contact.get("reach_date"):
-            add(f"{prefix}_ext", f"reachdate={contact['reach_date']}")
+            add(f"{prefix}_reachability_date", contact["reach_date"])
         if contact.get("anonymous_flag"):
-            add(f"{prefix}_ext", f"anonymous={contact['anonymous_flag']}")
+            add(f"{prefix}_anonymous", contact["anonymous_flag"])
         if contact.get("obsoleted_flag"):
-            add(f"{prefix}_ext", f"obsoleted={contact['obsoleted_flag']}")
+            add(f"{prefix}_obsoleted", contact["obsoleted_flag"])
         if contact.get("remarks") and handle not in remarked_handles:
             add("whois_remark", "\n".join(contact["remarks"]))
             remarked_handles.add(handle)
 
-        assign_address_with_name(prefix, addrs, country, name_hint)
+        assign_address(prefix, addrs, country)
 
-    fill_contact("registrant", holder_handle)
-    fill_contact("admin", admin_handle)
-    fill_contact("tech", tech_handle)
+    for handle in holder_handles:
+        fill_contact("registrant", handle)
+    for handle in admin_handles:
+        fill_contact("admin", handle)
+    for handle in tech_handles:
+        fill_contact("tech", handle)
 
     for src in allfind(r"^\s*source:\s*(.+)$", text):
         add("whois_source", src)

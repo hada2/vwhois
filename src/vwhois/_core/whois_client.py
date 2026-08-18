@@ -188,16 +188,37 @@ class WhoisClient:
         final_server = whois_servers[-1] if whois_servers else None
         contact_cache = {}
 
-        def contact_lookup(contact_id):
-            if not final_server or not contact_id:
-                return ""
-            if contact_id in contact_cache:
-                return contact_cache[contact_id]
+        def contact_lookup(term, apply_conventions=True):
+            """Run one further query against the server that answered.
 
-            query_domain = _apply_domain_exception(contact_id, final_server)
+            ``apply_conventions=False`` sends the term verbatim instead of
+            through the server's prefix/suffix table. A registry can hold back
+            part of its record behind that convention -- JPRS answers a `/e`
+            query in English alone and the same query without it bilingually --
+            so the module asks for both and merges them.
+            """
+            if not final_server or not term:
+                return ""
+            key = (term, apply_conventions)
+            if key in contact_cache:
+                return contact_cache[key]
+
+            query_domain = _apply_domain_exception(term, final_server) if apply_conventions else term
             response = self._resolve_whois_once(final_server, query_domain)
             raw = response["raw"] or ""
-            contact_cache[contact_id] = raw
+            contact_cache[key] = raw
+            # Recorded so a caller can keep what the module asked for. Without
+            # this the second half of a .jp record exists only inside the parse:
+            # the response is read once and dropped, so no store of the raw can
+            # ever reparse into the same fields.
+            result["raw"]["lookups"].append(
+                {
+                    "term": term,
+                    "conventions": apply_conventions,
+                    "server": final_server,
+                    "raw": raw,
+                }
+            )
             return raw
 
         if not whois_raw:

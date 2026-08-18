@@ -1,39 +1,26 @@
-"""gTLD vocabulary plus variant keys and multiline keys (line_records, extended)."""
+"""gTLD vocabulary plus variant keys and multiline keys (line_records, extended).
+
+"Shared" means more than one registry emits it. A key only one TLD can produce
+belongs to that TLD's module, not here: usTLD's Nexus and Domain Manager
+fields, twenty of them, used to sit in this list and were one registry's
+national policy wearing the name of a shared vocabulary. They now live in
+``pattern3/us.py``.
+"""
 
 from vwhois._core.tld_modules._shared.gtld_keys import field_matchers as gtld_field_matchers
 
 field_matchers = gtld_field_matchers + [
     # Domain
-    ("extra_domain_purge_date", ["Purge Date"]), # .so
-    
-    # Admin
-    ("extra_admin_application_purpose", ["Admin Application Purpose"]), # .us
-    ("extra_admin_nexus_category", ["Admin Nexus Category"]), # .us
-
-    # Registrant
-    ("extra_registrant_application_purpose", ["Registrant Application Purpose"]), # .us
-    ("extra_registrant_nexus_category", ["Registrant Nexus Category"]), # .us
-
-    # Tech
-    ("extra_tech_application_purpose", ["Tech Application Purpose"]), # .us
-    ("extra_tech_nexus_category", ["Tech Nexus Category"]), # .us
-
-    # Domain Manager
-    ("extra_domain_manager_id", ["Registry Domain Manager ID"]), # .us
-    ("extra_domain_manager_name", ["Domain Manager Name"]), # .us
-    ("extra_domain_manager_organization", ["Domain Manager Organization"]), # .us
-    ("extra_domain_manager_street_address", ["Domain Manager Street"]), # .us
-    ("extra_domain_manager_city", ["Domain Manager City"]), # .us
-    ("extra_domain_manager_state_province", ["Domain Manager State/Province"]), # .us
-    ("extra_domain_manager_postal_code", ["Domain Manager Postal Code"]), # .us
-    ("extra_domain_manager_country", ["Domain Manager Country"]), # .us
-    ("extra_domain_manager_phone", ["Domain Manager Phone"]), # .us
-    ("extra_domain_manager_phone_ext", ["Domain Manager Phone Ext", "Domain Manager Phone Ext."]), # .us
-    ("extra_domain_manager_fax", ["Domain Manager Fax"]), # .us
-    ("extra_domain_manager_fax_ext", ["Domain Manager Fax Ext", "Domain Manager Fax Ext."]), # .us
-    ("extra_domain_manager_email", ["Domain Manager Email"]), # .us
-    ("extra_domain_manager_application_purpose", ["Domain Manager Application Purpose"]), # .us
-    ("extra_domain_manager_nexus_category", ["Domain Manager Nexus Category"]), # .us
+    ("extra_domain_purge_date", ["Purge Date"]),  # .so and 10 others
+    # The end of the redemption grace period, which the same response prints
+    # above the purge that follows it: .cx, .nf and .so carry both keys at
+    # once, so this is not the purge date under another name.
+    ("extra_domain_redemption_expiry_date", ["Redemption Expiry Date"]),  # .bi .cx .do .nf .so
+    # Why a name cannot be registered, printed under the status that says it
+    # cannot: "Prohibited String - Domain Cannot Be Registered" on .do, "No
+    # Object Found" on .bi, and .fo carries the key with nothing after it.
+    # That is .au's "Status Reason" under another name.
+    ("extra_domain_status_reason", ["Notes"]),
 ]
 
 multiline_keys = {"Registrar Street Address"}

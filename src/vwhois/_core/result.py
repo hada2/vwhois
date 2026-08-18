@@ -25,6 +25,10 @@ def new_result(tld, tld_type, whois_server, rdap_server):
             "whois": [],
             "whois_index": None,
             "whois_servers": [],
+            # Queries a pattern 6 module asked for beyond the referral chain,
+            # in the order it asked. Kept out of ``whois`` because that list is
+            # the chain and ``whois_index`` indexes into it.
+            "lookups": [],
             "rdap": {"url": None, "body": None},
             "errors": [],
         },

@@ -1,5 +1,4 @@
 import re
-from datetime import datetime
 from typing import Dict, List, Optional
 
 from vwhois._core.whois_data import WhoisDataExt
@@ -24,6 +23,10 @@ def _parse_contact_block(block: str) -> Dict[str, str]:
         ("email", r"(?mi)^\s*e-mail:\s*(.+)$"),
         ("created", r"(?mi)^\s*created:\s*(.+)$"),
         ("changed", r"(?mi)^\s*changed:\s*(.+)$"),
+        # Every FRED object names the registrar sponsoring it, and for a
+        # contact that is not the domain's: a contact created by one registrar
+        # is reused by whichever others the holder goes to next.
+        ("registrar", r"(?mi)^\s*registrar:\s*([^\s]+)$"),
     ]:
         v = _get1(pat, block)
         if v:
@@ -78,20 +81,12 @@ def _apply_contact(prefix: str, c: Dict[str, str], add) -> None:
         "country": "country",
         "created": "created_date",
         "changed": "changed_date",
+        "registrar": "registrar",
     }
     for src, dst in mapping.items():
         val = c.get(src)
         if val:
             add(f"{prefix}_{dst}", val)
-
-
-def _parse_timestamp(value: str) -> Optional[datetime]:
-    for fmt in ("%d.%m.%Y %H:%M:%S", "%d.%m.%Y"):
-        try:
-            return datetime.strptime(value.strip(), fmt)
-        except ValueError:
-            pass
-    return None
 
 
 def parse(
@@ -101,7 +96,6 @@ def parse(
     domain_updated_date_format: Optional[str] = None,
     registry_expiry_date_format: Optional[str] = None,
     support_keyset: bool = False,
-    prefer_latest_changed_for_domain: bool = False,
 ) -> WhoisDataExt:
     text = whois_result.replace("\r\n", "\n")
     info = WhoisDataExt()
@@ -125,9 +119,6 @@ def parse(
     expire_raw = _get1(r"(?mi)^\s*expire:\s*(.+)$", text)
     add("domain_creation_date", registered_raw)
     add("registry_expiry_date", expire_raw)
-    updated_candidates: List[str] = []
-    if changed_raw:
-        updated_candidates.append(changed_raw)
 
     if registered_raw and domain_creation_date_format:
         add("extra_domain_creation_date_format", domain_creation_date_format)
@@ -144,11 +135,15 @@ def parse(
         add("registrar_name", registrar)
 
     registrant_id = _get1(r"(?mi)^\s*registrant:\s*([^\s]+)$", text)
-    admin_id = _get1(r"(?mi)^\s*admin-c:\s*([^\s]+)$", text)
+    # Every admin, not the first: FRED prints one line per handle and a domain
+    # can name several. Reading one left the rest of the contact blocks below
+    # referenced by nothing, so each printed its address and dates for no field
+    # -- 13 .mw captures, 7 .cz.
+    admin_ids = _getall(r"(?mi)^\s*admin-c:\s*([^\s]+)$", text)
     tech_id = _get1(r"(?mi)^\s*tech-c:\s*([^\s]+)$", text)
     if registrant_id:
         add("registrant_id", registrant_id)
-    if admin_id:
+    for admin_id in admin_ids:
         add("admin_id", admin_id)
     if tech_id:
         add("tech_id", tech_id)
@@ -191,42 +186,44 @@ def parse(
             ident = m.group(1).strip()
             keyset_blocks[ident] = m.group(2)
 
+    # An nsset or keyset names every technical contact answerable for it, one
+    # line each, and reading one of them was the same loss as above: 11 .cz
+    # nssets, 3 .cr, and one .cz keyset print two.
     for ident, block in nsset_blocks.items():
         created = _get1(r"(?mi)^\s*created:\s*(.+)$", block)
         changed = _get1(r"(?mi)^\s*changed:\s*(.+)$", block)
-        tech_c = _get1(r"(?mi)^\s*tech-c:\s*([^\s]+)$", block)
         if created:
             add("extra_nsset_created_date", f"{ident}: {created}")
         if changed:
             add("extra_nsset_changed_date", f"{ident}: {changed}")
-            updated_candidates.append(changed)
+        add("extra_nsset_registrar", _get1(r"(?mi)^\s*registrar:\s*([^\s]+)$", block))
         for raw_ns in _getall(r"(?mi)^\s*nserver:\s*(.+)$", block):
             host = raw_ns.split()[0].split("(")[0].strip()
             if host:
                 add("name_server", host)
             for ip in re.findall(r"\(([0-9A-Fa-f:.]+)\)", raw_ns):
                 add("name_server_ip", ip.strip())
-        if tech_c:
+        for tech_c in _getall(r"(?mi)^\s*tech-c:\s*([^\s]+)$", block):
             add("tech_id", tech_c)
 
     for ident, block in keyset_blocks.items():
         created = _get1(r"(?mi)^\s*created:\s*(.+)$", block)
         changed = _get1(r"(?mi)^\s*changed:\s*(.+)$", block)
-        tech_c = _get1(r"(?mi)^\s*tech-c:\s*([^\s]+)$", block)
         if created:
             add("extra_keyset_created_date", f"{ident}: {created}")
         if changed:
             add("extra_keyset_changed_date", f"{ident}: {changed}")
-            updated_candidates.append(changed)
+        add("extra_keyset_registrar", _get1(r"(?mi)^\s*registrar:\s*([^\s]+)$", block))
         for dnskey in _getall(r"(?mi)^\s*dnskey:\s*(.+)$", block):
             add("dnssec_key", dnskey)
-        if tech_c:
+        for tech_c in _getall(r"(?mi)^\s*tech-c:\s*([^\s]+)$", block):
             add("tech_id", tech_c)
 
     if registrant_id and registrant_id in contact_map:
         _apply_contact("registrant", contact_map[registrant_id], add)
-    if admin_id and admin_id in contact_map:
-        _apply_contact("admin", contact_map[admin_id], add)
+    for admin_id in getattr(info, "admin_id", []):
+        if admin_id in contact_map:
+            _apply_contact("admin", contact_map[admin_id], add)
     tech_ids = []
     for tech in getattr(info, "tech_id", []):
         if tech and tech not in tech_ids:
@@ -235,11 +232,13 @@ def parse(
         if tech_id in contact_map:
             _apply_contact("tech", contact_map[tech_id], add)
 
-    if prefer_latest_changed_for_domain and updated_candidates:
-        latest = max(updated_candidates, key=lambda value: _parse_timestamp(value) or datetime.min)
-        add("domain_updated_date", latest)
-    else:
-        add("domain_updated_date", changed_raw)
+    # The domain's own line, never the latest timestamp in the response. Every
+    # FRED object carries its own "changed:", and taking the newest of them put
+    # an nsset's last edit in the domain's updated date -- 121 of 200 .cz
+    # captures, 14 .tz, 13 .cr -- while the line the registry wrote for the
+    # domain reached no field at all. Object timestamps have their own fields
+    # above; choosing between them is not this parser's business.
+    add("domain_updated_date", changed_raw)
 
     for src in _getall(r"(?mi)^\s*source:\s*(.+)$", text):
         add("whois_source", src)
