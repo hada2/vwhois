@@ -6,6 +6,34 @@ through TLD-specific modules into a normalized result. For TLDs that have no
 WHOIS server, it falls back to RDAP and normalizes the response into the same
 result shape.
 
+## Why another WHOIS parser?
+
+WHOIS responses are meant for humans, not for programs. No format was ever
+agreed on, so every registry prints its own. Here are five domains of one
+company, answered by five registries:
+
+![WHOIS responses for .com, .br, .ru, .it and .jp](docs/img/whois-formats.png)
+
+The same kind of information in each, but almost nothing in common: key names,
+separators, date formats and indentation all differ. To cover every TLD, a
+parser has to handle 873 of these — which is why existing parsers cover only
+some of them.
+
+`vwhois` takes on this problem. We collected a dataset of WHOIS responses from
+all of them, and found that the TLDs sort into eight patterns:
+
+1. Standard gTLD keys, one record per line — 571 TLDs
+2. gTLD-style, with the registry's own keys added — 110
+3. One record per line, entirely its own keys — 34
+4. Multi-line sections — 42
+5. Handles that have to be resolved within the response — 41
+6. Handles that need a second query — 1 (`.jp`)
+7. A response, but no registration data in it — 57
+8. No response at all — 17
+
+One parser per TLD, grouped by pattern, every line landing in one schema. One
+result shape for every TLD that answers, whatever the registry printed.
+
 ## Evaluation
 
 [**How it reads the root zone**](https://hada2.github.io/vwhois/) — what
